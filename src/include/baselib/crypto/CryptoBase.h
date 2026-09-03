@@ -62,6 +62,7 @@ namespace bl
                 static std::map< std::string, std::string >     g_untrustedEndpointsInfo;
                 static os::mutex                                g_untrustedEndpointsInfoLock;
                 static bool                                     g_isEnableTlsV10;
+                static bool                                     g_allowUntrustedCertificates;
 
                 static void initRandomEngine()
                 {
@@ -426,6 +427,16 @@ namespace bl
                 {
                     g_isEnableTlsV10 = isEnableTlsV10;
                 }
+
+                static bool allowUntrustedCertificates() NOEXCEPT
+                {
+                    return g_allowUntrustedCertificates;
+                }
+
+                static void allowUntrustedCertificates( SAA_in const bool allowUntrustedCertificates )
+                {
+                    g_allowUntrustedCertificates = allowUntrustedCertificates;
+                }
             };
 
             BL_DEFINE_STATIC_MEMBER( CryptoInitT, asio::ssl::context*, g_sslContext ) = nullptr;
@@ -433,6 +444,7 @@ namespace bl
             BL_DEFINE_STATIC_MEMBER( CryptoInitT, int, g_lockCount ) = 0;
             BL_DEFINE_STATIC_MEMBER( CryptoInitT, int, g_sessionIdContext ) = 42;
             BL_DEFINE_STATIC_MEMBER( CryptoInitT, bool, g_isEnableTlsV10 ) = false;
+            BL_DEFINE_STATIC_MEMBER( CryptoInitT, bool, g_allowUntrustedCertificates ) = false;
 
             template
             <
@@ -557,14 +569,11 @@ namespace bl
             static bool allowUntrustedCertificates() NOEXCEPT
             {
                 /*
-                 * We need to allow SSL connections to servers which provide certificates
-                 * that cannot be trusted because we don't want to make the app non-operational
-                 * as a hard policy - e.g. if some certificate expires that might be
-                 * considered soft error, prompt the user to continue, etc (like in the
-                 * browsers)
+                 * Untrusted certificates are rejected by default and callers must explicitly
+                 * opt in via allowUntrustedCertificates( true )
                  */
 
-                return true;
+                return detail::CryptoInit::allowUntrustedCertificates();
             }
 
             static bool hasUntrustedEndpoints() NOEXCEPT
@@ -593,6 +602,11 @@ namespace bl
             static void isEnableTlsV10( SAA_in const bool isEnableTlsV10 )
             {
                 detail::CryptoInit::isEnableTlsV10( isEnableTlsV10 );
+            }
+
+            static void allowUntrustedCertificates( SAA_in const bool allowUntrustedCertificates )
+            {
+                detail::CryptoInit::allowUntrustedCertificates( allowUntrustedCertificates );
             }
         };
 
