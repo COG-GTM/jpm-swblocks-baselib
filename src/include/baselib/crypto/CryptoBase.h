@@ -62,6 +62,7 @@ namespace bl
                 static std::map< std::string, std::string >     g_untrustedEndpointsInfo;
                 static os::mutex                                g_untrustedEndpointsInfoLock;
                 static bool                                     g_isEnableTlsV10;
+                static bool                                     g_isAllowUntrustedCertificates;
 
                 static void initRandomEngine()
                 {
@@ -426,6 +427,16 @@ namespace bl
                 {
                     g_isEnableTlsV10 = isEnableTlsV10;
                 }
+
+                static bool isAllowUntrustedCertificates() NOEXCEPT
+                {
+                    return g_isAllowUntrustedCertificates;
+                }
+
+                static void isAllowUntrustedCertificates( SAA_in const bool isAllowUntrustedCertificates )
+                {
+                    g_isAllowUntrustedCertificates = isAllowUntrustedCertificates;
+                }
             };
 
             BL_DEFINE_STATIC_MEMBER( CryptoInitT, asio::ssl::context*, g_sslContext ) = nullptr;
@@ -433,6 +444,7 @@ namespace bl
             BL_DEFINE_STATIC_MEMBER( CryptoInitT, int, g_lockCount ) = 0;
             BL_DEFINE_STATIC_MEMBER( CryptoInitT, int, g_sessionIdContext ) = 42;
             BL_DEFINE_STATIC_MEMBER( CryptoInitT, bool, g_isEnableTlsV10 ) = false;
+            BL_DEFINE_STATIC_MEMBER( CryptoInitT, bool, g_isAllowUntrustedCertificates ) = false;
 
             template
             <
@@ -557,14 +569,22 @@ namespace bl
             static bool allowUntrustedCertificates() NOEXCEPT
             {
                 /*
-                 * We need to allow SSL connections to servers which provide certificates
-                 * that cannot be trusted because we don't want to make the app non-operational
-                 * as a hard policy - e.g. if some certificate expires that might be
-                 * considered soft error, prompt the user to continue, etc (like in the
-                 * browsers)
+                 * Certificate verification is fail-closed by default: an untrusted
+                 * peer certificate (expired, self-signed, wrong host name, unknown CA)
+                 * aborts the SSL handshake.
+                 *
+                 * Applications which explicitly accept the MITM risk (e.g. dev / test
+                 * environments) can opt in via isAllowUntrustedCertificates( true )
+                 * before any connection is established; this must never be enabled
+                 * in production.
                  */
 
-                return true;
+                return detail::CryptoInit::isAllowUntrustedCertificates();
+            }
+
+            static void isAllowUntrustedCertificates( SAA_in const bool isAllowUntrustedCertificates )
+            {
+                detail::CryptoInit::isAllowUntrustedCertificates( isAllowUntrustedCertificates );
             }
 
             static bool hasUntrustedEndpoints() NOEXCEPT

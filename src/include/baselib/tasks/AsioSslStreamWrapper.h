@@ -228,15 +228,19 @@ namespace bl
                 BL_WARN_NOEXCEPT_END( "AsioSslStreamWrapperT<...>::verifyCertificate" )
 
                 /*
-                 * We check allowUntrustedCertificates() and return true in this case
-                 * as we don't want to block on expired certificate or other such
-                 * certificate issues
-                 *
-                 * The caller code will check for untrusted certificate issues and they
-                 * will report a loud warning to the user, prompt the user, etc
+                 * Fail closed: a certificate which did not verify aborts the handshake
+                 * unless the application has explicitly opted in via
+                 * CryptoBase::isAllowUntrustedCertificates( true ), in which case the
+                 * verify failure is only recorded (see enhanceException and
+                 * notifyOnSuccessfulHandshakeOrShutdown) and reported to the caller
                  */
 
-                return ( ok || allowUntrustedCertificates() );
+                if( ok )
+                {
+                    return true;
+                }
+
+                return crypto::CryptoBase::allowUntrustedCertificates();
             }
 
             void onHandshakeInternal(
