@@ -118,11 +118,41 @@ namespace bl
                     )
             {
                 /*
+                 * The request line and the headers are written verbatim on the wire, so CR / LF
+                 * in any of them would allow HTTP request / header injection
+                 */
+
+                chkNoCrLf( m_action, "action" );
+                chkNoCrLf( m_path, "path" );
+
+                for( const auto& headerPair : m_requestHeaders )
+                {
+                    chkNoCrLf( headerPair.first, "header name" );
+                    chkNoCrLf( headerPair.second, "header value" );
+                }
+
+                /*
                  * Request the socket to be closed when the task finishes which will ensure that
                  * the protocol shutdown is also executed
                  */
 
                 base_type::isCloseStreamOnTaskFinish( true );
+            }
+
+            static void chkNoCrLf(
+                SAA_in          const std::string&          value,
+                SAA_in          const char*                 name
+                )
+            {
+                BL_CHK_T(
+                    true,
+                    std::string::npos != value.find_first_of( "\r\n" ),
+                    ArgumentException(),
+                    BL_MSG()
+                        << "HTTP request "
+                        << name
+                        << " cannot contain CR or LF characters"
+                    );
             }
 
             void cancelTimer()
