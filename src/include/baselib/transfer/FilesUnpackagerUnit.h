@@ -93,6 +93,165 @@ namespace bl
 
             typedef om::ObjectImpl< EntryObj >                                              entry_obj_t;
 
+            static bool isCurrentOrParentDir( SAA_in const fs::path& component )
+            {
+                const auto& name = component.string();
+
+                return name.empty() || "." == name || ".." == name;
+            }
+
+            /**
+             * @brief Validates that a relative path coming from the metadata cannot escape
+             * the extraction root: it must be non-empty, must not be absolute or rooted and
+             * must not contain '.' or '..' components
+             */
+
+            static void chkRelPathIsSafe( SAA_in const fs::path& relPath )
+            {
+                bool isSafe =
+                    ! relPath.empty() &&
+                    ! relPath.is_absolute() &&
+                    ! relPath.has_root_path();
+
+                if( isSafe )
+                {
+                    for( const auto& component : relPath )
+                    {
+                        if( isCurrentOrParentDir( component ) )
+                        {
+                            isSafe = false;
+                            break;
+                        }
+                    }
+                }
+
+                BL_CHK_USER_FRIENDLY(
+                    false,
+                    isSafe,
+                    BL_MSG()
+                        << "Entry path "
+                        << relPath
+                        << " is not a safe relative path"
+                    );
+            }
+
+            /**
+             * @brief Validates that a symlink target coming from the metadata is relative and
+             * that, when resolved lexically against the symlink location, it stays within the
+             * extraction root
+             */
+
+            static void chkSymlinkTargetIsSafe(
+                SAA_in              const fs::path&                                         relPath,
+                SAA_in              const fs::path&                                         targetPath
+                )
+            {
+                bool isSafe =
+                    ! targetPath.empty() &&
+                    ! targetPath.is_absolute() &&
+                    ! targetPath.has_root_path();
+
+                if( isSafe )
+                {
+                    /*
+                     * The symlink lives in relPath.parent_path(); count how deep that is
+                     * and make sure the target never climbs above the extraction root
+                     */
+
+                    std::ptrdiff_t depth = 0;
+
+                    for( const auto& component : relPath.parent_path() )
+                    {
+                        if( ! isCurrentOrParentDir( component ) )
+                        {
+                            ++depth;
+                        }
+                    }
+
+                    for( const auto& component : targetPath )
+                    {
+                        const auto& name = component.string();
+
+                        if( name.empty() || "." == name )
+                        {
+                            continue;
+                        }
+
+                        if( ".." == name )
+                        {
+                            if( --depth < 0 )
+                            {
+                                isSafe = false;
+                                break;
+                            }
+                        }
+                        else
+                        {
+                            ++depth;
+                        }
+                    }
+                }
+
+                BL_CHK_USER_FRIENDLY(
+                    false,
+                    isSafe,
+                    BL_MSG()
+                        << "Symlink target "
+                        << targetPath
+                        << " for entry "
+                        << relPath
+                        << " is not a safe relative path within the extraction root"
+                    );
+            }
+
+            /**
+             * @brief Ensures that no directory component of relPath between the extraction root
+             * and the entry itself is an existing symlink (i.e. prevents link-following writes)
+             */
+
+            static void chkNoSymlinkInParents(
+                SAA_in              const fs::path&                                         targetTmpDir,
+                SAA_in              const fs::path&                                         relPath
+                )
+            {
+                auto current = targetTmpDir;
+
+                for( const auto& component : relPath.parent_path() )
+                {
+                    current /= component;
+
+                    eh::error_code ec;
+
+                    const auto status = fs::symlink_status( current, ec );
+
+                    BL_CHK_USER_FRIENDLY(
+                        true,
+                        ! ec && fs::is_symlink( status ),
+                        BL_MSG()
+                            << "Path component "
+                            << current
+                            << " is a symlink and cannot be traversed while unpackaging"
+                        );
+                }
+            }
+
+            static fs::path getSafeFullPath(
+                SAA_in              const fs::path&                                         targetTmpDir,
+                SAA_in              const EntryInfo&                                        info
+                )
+            {
+                const auto& relPath = info.relPath -> value();
+
+                chkRelPathIsSafe( relPath );
+
+                if( Symlink == info.type )
+                {
+                    chkSymlinkTargetIsSafe( relPath, info.targetPath -> value() );
+                }
+
+                return targetTmpDir / relPath;
+            }
+
             static void updateTimestamps(
                 SAA_in              const fs::path&                                         path,
                 SAA_in              const EntryInfo&                                        info
@@ -168,7 +327,7 @@ namespace bl
 
                 fs::path getFullPath( SAA_in const EntryInfo& info ) const
                 {
-                    return m_targetTmpDir / info.relPath -> value();
+                    return getSafeFullPath( m_targetTmpDir, info );
                 }
 
                 /**
@@ -465,7 +624,7 @@ namespace bl
 
                 fs::path getFullPath() const
                 {
-                    return m_unpackager.m_targetTmpDir / m_entry -> info.relPath -> value();
+                    return getSafeFullPath( m_unpackager.m_targetTmpDir, m_entry -> info );
                 }
 
                 void chkChunk( SAA_in const bool cond )
@@ -807,6 +966,8 @@ namespace bl
 
                     const auto fullPath = getFullPath();
                     BL_ASSERT( ! fullPath.empty() );
+
+                    chkNoSymlinkInParents( m_unpackager.m_targetTmpDir, m_entry -> info.relPath -> value() );
 
                     /*
                      * For now we only handle directories and symlinks
