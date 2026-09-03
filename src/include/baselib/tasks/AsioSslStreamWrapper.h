@@ -228,12 +228,8 @@ namespace bl
                 BL_WARN_NOEXCEPT_END( "AsioSslStreamWrapperT<...>::verifyCertificate" )
 
                 /*
-                 * We check allowUntrustedCertificates() and return true in this case
-                 * as we don't want to block on expired certificate or other such
-                 * certificate issues
-                 *
-                 * The caller code will check for untrusted certificate issues and they
-                 * will report a loud warning to the user, prompt the user, etc
+                 * The result is strict unless the caller explicitly opted in via
+                 * crypto::CryptoBase::allowUntrustedCertificates( true )
                  */
 
                 return ( ok || allowUntrustedCertificates() );
@@ -245,12 +241,22 @@ namespace bl
                 ) NOEXCEPT
             {
                 /*
-                 * Record successful handshake and transfer to the callback
+                 * Record handshake status and transfer to the callback
                  */
 
-                m_hasHandshakeCompletedSuccessfully = ! ec;
+                eh::error_code errorCode = ec;
 
-                transferCallback( ec );
+                if( ! errorCode && m_verifyFailed && ! allowUntrustedCertificates() )
+                {
+                    errorCode = eh::error_code(
+                        ERR_PACK( ERR_LIB_SSL, 0, SSL_R_CERTIFICATE_VERIFY_FAILED ),
+                        asio::error::get_ssl_category()
+                        );
+                }
+
+                m_hasHandshakeCompletedSuccessfully = ! errorCode;
+
+                transferCallback( errorCode );
             }
 
             void onShutdownInternal(
