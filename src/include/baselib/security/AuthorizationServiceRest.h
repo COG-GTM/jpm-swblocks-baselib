@@ -347,6 +347,19 @@ namespace bl
                     variables.emplace( "$textToken", std::move( textToken ) );
                 }
 
+                /*
+                 * The token bytes are attacker controlled (they arrive pre-authentication), so
+                 * every value substituted into the URL must be percent-encoded to make sure it
+                 * cannot inject query parameters, path segments or CR/LF into the request line
+                 */
+
+                std::unordered_map< std::string, std::string > urlVariables;
+
+                for( const auto& pair : variables )
+                {
+                    urlVariables.emplace( pair.first, str::uriEncode( pair.second ) );
+                }
+
                 typename task_impl_t::HeadersMap headers;
 
                 headers[ task_impl_t::HttpHeader::g_contentType ] = m_config -> contentType();
@@ -354,7 +367,7 @@ namespace bl
                 auto taskImpl = task_impl_t::createInstance(
                     cpp::copy( m_config -> host() ),
                     cpp::copy( m_config -> port() ),
-                    m_urlPathTemplate -> resolve( variables )       /* urlPath */,
+                    m_urlPathTemplate -> resolve( urlVariables )    /* urlPath */,
                     m_config -> httpAction(),
                     m_requestTemplate -> resolve( variables )       /* content */,
                     std::move( headers )

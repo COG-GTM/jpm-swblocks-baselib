@@ -515,6 +515,87 @@ UTF_AUTO_TEST_CASE( AuthorizationCacheRestImplFullTests )
         );
 }
 
+UTF_AUTO_TEST_CASE( AuthorizationCacheRestImplUrlInjectionTests )
+{
+    using namespace bl;
+    using namespace bl::security;
+    using namespace utest;
+
+    /*
+     * The token data comes from the wire before the client is authenticated, so the values
+     * substituted in the URL path template must be percent-encoded and not be able to inject
+     * query parameters or CR / LF into the HTTP request line
+     */
+
+    const auto authorizationService = AuthorizationServiceRest::create(
+        TestUtils::resolveDataFilePath( "authorization_service_rest_config.json" )
+        );
+
+    const auto getResolvedPath = [ & ]( SAA_in const std::string& tokenData ) -> std::string
+    {
+        const auto task = authorizationService -> createAuthorizationTask(
+            AuthorizationCache::createAuthenticationToken( tokenData )
+            );
+
+        return om::qi< AuthorizationServiceRest::task_impl_t >( task ) -> getPath();
+    };
+
+    UTF_REQUIRE_EQUAL( getResolvedPath( "tokenId=tokenId1;" ), std::string( "/test/authorize?tokenId=tokenId1" ) );
+
+    UTF_REQUIRE_EQUAL(
+        getResolvedPath( "tokenId=tokenId1&admin=true;" ),
+        std::string( "/test/authorize?tokenId=tokenId1%26admin%3Dtrue" )
+        );
+
+    UTF_REQUIRE_EQUAL(
+        getResolvedPath( "tokenId=tokenId1 HTTP/1.0\r\nX-Injected: 1\r\n;" ),
+        std::string( "/test/authorize?tokenId=tokenId1%20HTTP%2F1%2E0%0D%0AX%2DInjected%3A%201" )
+        );
+
+    UTF_REQUIRE_EQUAL(
+        getResolvedPath( "tokenId=../../other/path;" ),
+        std::string( "/test/authorize?tokenId=%2E%2E%2F%2E%2E%2Fother%2Fpath" )
+        );
+
+    /*
+     * The HTTP task itself must also reject CR / LF in the request line and the headers
+     */
+
+    typedef AuthorizationServiceRest::task_impl_t task_impl_t;
+
+    const auto createTask = [](
+        SAA_in          const std::string&                      path,
+        SAA_in          task_impl_t::HeadersMap&&               headers
+        )
+    {
+        return task_impl_t::createInstance(
+            std::string( "localhost" ),
+            28100U,
+            path,
+            std::string( "GET" ),
+            std::string() /* content */,
+            std::move( headers )
+            );
+    };
+
+    UTF_REQUIRE_THROW( createTask( "/test\r\nX-Injected: 1", task_impl_t::HeadersMap() ), ArgumentException );
+    UTF_REQUIRE_THROW( createTask( "/test\nX-Injected: 1", task_impl_t::HeadersMap() ), ArgumentException );
+
+    {
+        task_impl_t::HeadersMap headers;
+        headers[ "X-Custom" ] = "value\r\nX-Injected: 1";
+
+        UTF_REQUIRE_THROW( createTask( "/test", std::move( headers ) ), ArgumentException );
+    }
+
+    {
+        task_impl_t::HeadersMap headers;
+        headers[ "X-Custom" ] = "value";
+
+        UTF_REQUIRE( createTask( "/test", std::move( headers ) ) );
+    }
+}
+
 UTF_AUTO_TEST_CASE( AuthorizationCacheRestImplManualInvoke )
 {
     using namespace utest;
