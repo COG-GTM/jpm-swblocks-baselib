@@ -41,6 +41,11 @@ namespace bl
                 BL_DM_DECLARE_SIMPLE_VECTOR_PROPERTY( otherSuccessStatuses, int, get_int )
 
                 BL_DM_DECLARE_STRING_REQUIRED_PROPERTY( httpAction )
+                /*
+                 * Variable values substituted into urlPathTemplate are percent-encoded, so the
+                 * authorization service endpoint must URL-decode them
+                 */
+
                 BL_DM_DECLARE_STRING_PROPERTY( urlPathTemplate )
                 BL_DM_DECLARE_STRING_PROPERTY( contentTemplateBase64 )
                 BL_DM_DECLARE_STRING_PROPERTY( contentTemplateFilePath )

@@ -622,10 +622,15 @@ UTF_AUTO_TEST_CASE( AuthorizationCacheRestImplUrlInjectionTests )
     UTF_CHECK_EQUAL(
         urlPath,
         "/test/authorize?tokenId="
-        "abc%0D%0AX%2DInjected%3A%201%0D%0A%0D%0AGET%20%2Fadmin%3Fx%3D1%26admin%3Dtrue%23%2F%2E%2E%2F"
+        "abc%0D%0AX-Injected%3A%201%0D%0A%0D%0AGET%20%2Fadmin%3Fx%3D1%26admin%3Dtrue%23%2F%2E%2E%2F"
         );
 
     UTF_CHECK( urlPath.find_first_of( "\r\n&#" ) == std::string::npos );
+
+    UTF_CHECK_EQUAL(
+        getUrlPath( "tokenId=ab-c_d~e.f;" ),
+        "/test/authorize?tokenId=ab-c_d~e%2Ef"
+        );
 
     UTF_CHECK_EQUAL(
         getUrlPath( std::string( "tokenId=\xC3\xA9\xFF;" ) ),

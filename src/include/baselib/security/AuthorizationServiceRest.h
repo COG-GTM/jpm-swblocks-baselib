@@ -352,13 +352,16 @@ namespace bl
                  * percent-encoded before they are substituted into the URL path / query of the
                  * request to the authorization service to prevent request line / header injection
                  * (e.g. CR/LF) and query parameter injection (e.g. '&', '=', '?', '#', '/')
+                 *
+                 * The RFC 3986 unreserved characters '-', '_' and '~' are left as is ('.' is still
+                 * encoded to prevent path traversal when a variable is used as a path segment)
                  */
 
                 std::unordered_map< std::string, std::string > urlVariables;
 
                 for( const auto& pair : variables )
                 {
-                    urlVariables.emplace( pair.first, str::uriEncode( pair.second ) );
+                    urlVariables.emplace( pair.first, str::uriEncode( pair.second, "-_~" /* excludedChars */ ) );
                 }
 
                 typename task_impl_t::HeadersMap headers;
