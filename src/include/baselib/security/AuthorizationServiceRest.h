@@ -347,6 +347,20 @@ namespace bl
                     variables.emplace( "$textToken", std::move( textToken ) );
                 }
 
+                /*
+                 * The token data is client supplied (untrusted), so all variable values must be
+                 * percent-encoded before they are substituted into the URL path / query of the
+                 * request to the authorization service to prevent request line / header injection
+                 * (e.g. CR/LF) and query parameter injection (e.g. '&', '=', '?', '#', '/')
+                 */
+
+                std::unordered_map< std::string, std::string > urlVariables;
+
+                for( const auto& pair : variables )
+                {
+                    urlVariables.emplace( pair.first, str::uriEncode( pair.second ) );
+                }
+
                 typename task_impl_t::HeadersMap headers;
 
                 headers[ task_impl_t::HttpHeader::g_contentType ] = m_config -> contentType();
@@ -354,7 +368,7 @@ namespace bl
                 auto taskImpl = task_impl_t::createInstance(
                     cpp::copy( m_config -> host() ),
                     cpp::copy( m_config -> port() ),
-                    m_urlPathTemplate -> resolve( variables )       /* urlPath */,
+                    m_urlPathTemplate -> resolve( urlVariables )    /* urlPath */,
                     m_config -> httpAction(),
                     m_requestTemplate -> resolve( variables )       /* content */,
                     std::move( headers )

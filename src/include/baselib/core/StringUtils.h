@@ -170,8 +170,10 @@ namespace bl
 
                     for( ; pSrc < srcEnd; ++pSrc )
                     {
+                        const auto ch = static_cast< unsigned char >( *pSrc );
+
                         if(
-                            g_safeChars[ static_cast< int >( *pSrc ) ] ||
+                            g_safeChars[ ch ] ||
                             excludedChars.find( *pSrc ) != std::string::npos
                             )
                         {
@@ -184,8 +186,8 @@ namespace bl
                              */
 
                             *pEnd++ = '%';
-                            *pEnd++ = g_dec2Hex[ *pSrc >> 4 ];
-                            *pEnd++ = g_dec2Hex[ *pSrc & 0x0F ];
+                            *pEnd++ = g_dec2Hex[ ch >> 4 ];
+                            *pEnd++ = g_dec2Hex[ ch & 0x0F ];
                         }
                     }
 

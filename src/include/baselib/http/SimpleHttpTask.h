@@ -123,6 +123,37 @@ namespace bl
                  */
 
                 base_type::isCloseStreamOnTaskFinish( true );
+
+                /*
+                 * Reject CR/LF in any of the values written into the request line or headers to
+                 * prevent HTTP request / header injection (the values are not included in the
+                 * error message as they may contain sensitive information)
+                 */
+
+                const auto lineBreaks = "\r\n";
+
+                BL_CHK_T(
+                    true,
+                    m_action.find_first_of( lineBreaks ) != std::string::npos ||
+                    m_path.find_first_of( lineBreaks ) != std::string::npos,
+                    ArgumentException()
+                        << eh::errinfo_is_user_friendly( true ),
+                    BL_MSG()
+                        << "HTTP request action or path contains invalid line break characters"
+                    );
+
+                for( const auto& headerPair : m_requestHeaders )
+                {
+                    BL_CHK_T(
+                        true,
+                        headerPair.first.find_first_of( lineBreaks ) != std::string::npos ||
+                        headerPair.second.find_first_of( lineBreaks ) != std::string::npos,
+                        ArgumentException()
+                            << eh::errinfo_is_user_friendly( true ),
+                        BL_MSG()
+                            << "HTTP request header contains invalid line break characters"
+                        );
+                }
             }
 
             void cancelTimer()
