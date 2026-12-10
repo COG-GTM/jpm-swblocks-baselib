@@ -170,6 +170,18 @@ namespace bl
                     BL_MSG()
                         << "The config properties 'isTokenBinary' and 'isTokenMultiProperties' cannot be both 'true'"
                     );
+
+                const auto lineBreaks = "\r\n";
+
+                BL_CHK_T(
+                    true,
+                    m_config -> urlPathTemplate().find_first_of( lineBreaks ) != std::string::npos ||
+                    m_config -> contentType().find_first_of( lineBreaks ) != std::string::npos,
+                    InvalidDataFormatException()
+                        << eh::errinfo_is_user_friendly( true ),
+                    BL_MSG()
+                        << "The config properties 'urlPathTemplate' and 'contentType' cannot contain line break characters"
+                    );
             }
 
             static auto getUniqueProperties( SAA_in const om::ObjPtr< rest_config_t >& config )

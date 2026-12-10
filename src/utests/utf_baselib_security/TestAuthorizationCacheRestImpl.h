@@ -352,6 +352,26 @@ UTF_AUTO_TEST_CASE( AuthorizationCacheRestImplBasicTests )
 
         testAuthorizationService( AuthorizationServiceRest::create( om::copy( config ) ) );
 
+        {
+            auto invalidConfig = dm::DataModelUtils::loadFromFile< rest_config_t >( configPath );
+
+            invalidConfig -> contentType( "text/plain\r\nX-Injected: 1" );
+
+            UTF_CHECK_THROW(
+                AuthorizationServiceRest::create( std::move( invalidConfig ) ),
+                InvalidDataFormatException
+                );
+
+            invalidConfig = dm::DataModelUtils::loadFromFile< rest_config_t >( configPath );
+
+            invalidConfig -> urlPathTemplate( "/test/authorize\r\nX-Injected: 1" );
+
+            UTF_CHECK_THROW(
+                AuthorizationServiceRest::create( std::move( invalidConfig ) ),
+                InvalidDataFormatException
+                );
+        }
+
         testAuthorizationServiceForResponse(
             AuthorizationServiceRest::create( om::copy( config ) ),
             "response_success_other_status.txt"
