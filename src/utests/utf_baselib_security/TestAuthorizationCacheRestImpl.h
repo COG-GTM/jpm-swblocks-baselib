@@ -352,6 +352,26 @@ UTF_AUTO_TEST_CASE( AuthorizationCacheRestImplBasicTests )
 
         testAuthorizationService( AuthorizationServiceRest::create( om::copy( config ) ) );
 
+        {
+            auto invalidConfig = dm::DataModelUtils::loadFromFile< rest_config_t >( configPath );
+
+            invalidConfig -> contentType( "text/plain\r\nX-Injected: 1" );
+
+            UTF_CHECK_THROW(
+                AuthorizationServiceRest::create( std::move( invalidConfig ) ),
+                InvalidDataFormatException
+                );
+
+            invalidConfig = dm::DataModelUtils::loadFromFile< rest_config_t >( configPath );
+
+            invalidConfig -> urlPathTemplate( "/test/authorize\r\nX-Injected: 1" );
+
+            UTF_CHECK_THROW(
+                AuthorizationServiceRest::create( std::move( invalidConfig ) ),
+                InvalidDataFormatException
+                );
+        }
+
         testAuthorizationServiceForResponse(
             AuthorizationServiceRest::create( om::copy( config ) ),
             "response_success_other_status.txt"
@@ -584,3 +604,89 @@ UTF_AUTO_TEST_CASE( AuthorizationCacheRestImplManualInvoke )
         );
 }
 
+
+UTF_AUTO_TEST_CASE( AuthorizationCacheRestImplUrlInjectionTests )
+{
+    using namespace bl;
+    using namespace bl::security;
+    using namespace utest;
+
+    const auto authorizationService = AuthorizationServiceRest::create(
+        TestUtils::resolveDataFilePath( "authorization_service_rest_config.json" )
+        );
+
+    const auto getUrlPath = [ & ]( SAA_in const std::string& tokenText ) -> std::string
+    {
+        const auto authenticationToken = data::DataBlock::createInstance( tokenText.size() );
+        authenticationToken -> setSize( tokenText.size() );
+        std::copy( tokenText.cbegin(), tokenText.cend(), authenticationToken -> begin() );
+
+        const auto task = authorizationService -> createAuthorizationTask( authenticationToken );
+
+        return om::qi< AuthorizationServiceRest::task_impl_t >( task ) -> getPath();
+    };
+
+    UTF_CHECK_EQUAL(
+        getUrlPath( "tokenId=tokenId1;tokenProperty1=tokenPropertyValue1;" ),
+        "/test/authorize?tokenId=tokenId1"
+        );
+
+    /*
+     * CR/LF, query and path metacharacters in the client supplied token must be percent-encoded
+     */
+
+    const auto urlPath = getUrlPath(
+        "tokenId=abc\r\nX-Injected: 1\r\n\r\nGET /admin?x=1&admin=true#/../;"
+        );
+
+    UTF_CHECK_EQUAL(
+        urlPath,
+        "/test/authorize?tokenId="
+        "abc%0D%0AX-Injected%3A%201%0D%0A%0D%0AGET%20%2Fadmin%3Fx%3D1%26admin%3Dtrue%23%2F%2E%2E%2F"
+        );
+
+    UTF_CHECK( urlPath.find_first_of( "\r\n&#" ) == std::string::npos );
+
+    UTF_CHECK_EQUAL(
+        getUrlPath( "tokenId=ab-c_d~e.f;" ),
+        "/test/authorize?tokenId=ab-c_d~e%2Ef"
+        );
+
+    UTF_CHECK_EQUAL(
+        getUrlPath( std::string( "tokenId=\xC3\xA9\xFF;" ) ),
+        "/test/authorize?tokenId=%C3%A9%FF"
+        );
+}
+
+UTF_AUTO_TEST_CASE( SimpleHttpTaskRejectsLineBreaksTests )
+{
+    using namespace bl;
+    using namespace bl::tasks;
+
+    const auto createTask = [](
+        SAA_in          const std::string&                                      path,
+        SAA_in          const std::string&                                      headerName,
+        SAA_in          const std::string&                                      headerValue
+        )
+    {
+        SimpleHttpTaskImpl::HeadersMap headers;
+
+        headers[ headerName ] = headerValue;
+
+        return SimpleHttpTaskImpl::createInstance(
+            std::string( "localhost" )                                          /* host */,
+            28100U                                                              /* port */,
+            path,
+            std::string( "GET" )                                                /* action */,
+            std::string()                                                       /* content */,
+            std::move( headers )
+            );
+    };
+
+    UTF_CHECK( createTask( "/test/authorize?tokenId=tokenId1", "X-Header", "value" ) );
+
+    UTF_CHECK_THROW( createTask( "/test\r\nX-Injected: 1", "X-Header", "value" ), ArgumentException );
+    UTF_CHECK_THROW( createTask( "/test\n", "X-Header", "value" ), ArgumentException );
+    UTF_CHECK_THROW( createTask( "/test", "X-Header", "value\r\nX-Injected: 1" ), ArgumentException );
+    UTF_CHECK_THROW( createTask( "/test", "X-Header\r\nX-Injected", "value" ), ArgumentException );
+}

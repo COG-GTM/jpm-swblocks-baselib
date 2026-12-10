@@ -170,6 +170,18 @@ namespace bl
                     BL_MSG()
                         << "The config properties 'isTokenBinary' and 'isTokenMultiProperties' cannot be both 'true'"
                     );
+
+                const auto lineBreaks = "\r\n";
+
+                BL_CHK_T(
+                    true,
+                    m_config -> urlPathTemplate().find_first_of( lineBreaks ) != std::string::npos ||
+                    m_config -> contentType().find_first_of( lineBreaks ) != std::string::npos,
+                    InvalidDataFormatException()
+                        << eh::errinfo_is_user_friendly( true ),
+                    BL_MSG()
+                        << "The config properties 'urlPathTemplate' and 'contentType' cannot contain line break characters"
+                    );
             }
 
             static auto getUniqueProperties( SAA_in const om::ObjPtr< rest_config_t >& config )
@@ -347,6 +359,23 @@ namespace bl
                     variables.emplace( "$textToken", std::move( textToken ) );
                 }
 
+                /*
+                 * The token data is client supplied (untrusted), so all variable values must be
+                 * percent-encoded before they are substituted into the URL path / query of the
+                 * request to the authorization service to prevent request line / header injection
+                 * (e.g. CR/LF) and query parameter injection (e.g. '&', '=', '?', '#', '/')
+                 *
+                 * The RFC 3986 unreserved characters '-', '_' and '~' are left as is ('.' is still
+                 * encoded to prevent path traversal when a variable is used as a path segment)
+                 */
+
+                std::unordered_map< std::string, std::string > urlVariables;
+
+                for( const auto& pair : variables )
+                {
+                    urlVariables.emplace( pair.first, str::uriEncode( pair.second, "-_~" /* excludedChars */ ) );
+                }
+
                 typename task_impl_t::HeadersMap headers;
 
                 headers[ task_impl_t::HttpHeader::g_contentType ] = m_config -> contentType();
@@ -354,7 +383,7 @@ namespace bl
                 auto taskImpl = task_impl_t::createInstance(
                     cpp::copy( m_config -> host() ),
                     cpp::copy( m_config -> port() ),
-                    m_urlPathTemplate -> resolve( variables )       /* urlPath */,
+                    m_urlPathTemplate -> resolve( urlVariables )    /* urlPath */,
                     m_config -> httpAction(),
                     m_requestTemplate -> resolve( variables )       /* content */,
                     std::move( headers )
