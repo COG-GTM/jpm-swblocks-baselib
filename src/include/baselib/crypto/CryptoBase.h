@@ -263,16 +263,39 @@ namespace bl
                     initNativeSslContext( g_sslContext -> native_handle() );
 
                     /*
-                     * Trust the OpenSSL default (system) root certificates in addition to
-                     * the ones registered via registerTrustedRoot() since peer certificate
-                     * verification is strict by default
+                     * Trust the system root certificates in addition to the ones registered
+                     * via registerTrustedRoot() since peer certificate verification is strict
+                     * by default
+                     *
+                     * The OpenSSL default paths point to the OPENSSLDIR the library was built
+                     * with, which usually does not exist on the deployment host when OpenSSL
+                     * is built privately and linked statically, so we also load the first
+                     * well known system CA bundle that is present
                      *
                      * Note that on Windows this does not load the MSFT CERT store, so there
-                     * the trusted roots still have to be registered explicitly; a failure
-                     * here is not fatal for the same reason
+                     * the trusted roots still have to be registered explicitly; failures here
+                     * are not fatal for the same reason
                      */
 
                     ( void ) ::SSL_CTX_set_default_verify_paths( g_sslContext -> native_handle() );
+
+                    const char* systemCaBundles[] =
+                    {
+                        "/etc/ssl/certs/ca-certificates.crt",   /* Debian / Ubuntu / Alpine */
+                        "/etc/pki/tls/certs/ca-bundle.crt",     /* RHEL / CentOS / Fedora */
+                        "/etc/ssl/ca-bundle.pem",               /* SUSE */
+                        "/etc/ssl/cert.pem",                    /* macOS / BSD */
+                    };
+
+                    for( const auto bundle : systemCaBundles )
+                    {
+                        if( 1 == ::SSL_CTX_load_verify_locations( g_sslContext -> native_handle(), bundle, nullptr ) )
+                        {
+                            break;
+                        }
+                    }
+
+                    ::ERR_clear_error();
 
                     /*
                      * This is the default / client context and thus we want to disable session caching
