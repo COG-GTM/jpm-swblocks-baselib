@@ -62,6 +62,7 @@ namespace bl
                 static std::map< std::string, std::string >     g_untrustedEndpointsInfo;
                 static os::mutex                                g_untrustedEndpointsInfoLock;
                 static bool                                     g_isEnableTlsV10;
+                static bool                                     g_allowUntrustedCertificates;
 
                 static void initRandomEngine()
                 {
@@ -426,6 +427,16 @@ namespace bl
                 {
                     g_isEnableTlsV10 = isEnableTlsV10;
                 }
+
+                static bool allowUntrustedCertificates() NOEXCEPT
+                {
+                    return g_allowUntrustedCertificates;
+                }
+
+                static void allowUntrustedCertificates( SAA_in const bool allowUntrustedCertificates ) NOEXCEPT
+                {
+                    g_allowUntrustedCertificates = allowUntrustedCertificates;
+                }
             };
 
             BL_DEFINE_STATIC_MEMBER( CryptoInitT, asio::ssl::context*, g_sslContext ) = nullptr;
@@ -433,6 +444,7 @@ namespace bl
             BL_DEFINE_STATIC_MEMBER( CryptoInitT, int, g_lockCount ) = 0;
             BL_DEFINE_STATIC_MEMBER( CryptoInitT, int, g_sessionIdContext ) = 42;
             BL_DEFINE_STATIC_MEMBER( CryptoInitT, bool, g_isEnableTlsV10 ) = false;
+            BL_DEFINE_STATIC_MEMBER( CryptoInitT, bool, g_allowUntrustedCertificates ) = false;
 
             template
             <
@@ -557,14 +569,21 @@ namespace bl
             static bool allowUntrustedCertificates() NOEXCEPT
             {
                 /*
-                 * We need to allow SSL connections to servers which provide certificates
-                 * that cannot be trusted because we don't want to make the app non-operational
-                 * as a hard policy - e.g. if some certificate expires that might be
-                 * considered soft error, prompt the user to continue, etc (like in the
-                 * browsers)
+                 * By default SSL connections to servers which provide certificates that
+                 * cannot be trusted (unknown CA, expired, host name mismatch, etc) are
+                 * rejected
+                 *
+                 * Applications which must tolerate such certificates (e.g. to warn and
+                 * prompt the user like the browsers do) have to opt in explicitly via
+                 * allowUntrustedCertificates( true )
                  */
 
-                return true;
+                return detail::CryptoInit::allowUntrustedCertificates();
+            }
+
+            static void allowUntrustedCertificates( SAA_in const bool allowUntrustedCertificates ) NOEXCEPT
+            {
+                detail::CryptoInit::allowUntrustedCertificates( allowUntrustedCertificates );
             }
 
             static bool hasUntrustedEndpoints() NOEXCEPT

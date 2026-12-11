@@ -16,6 +16,8 @@
 
 #include <utests/baselib/HttpServerHelpers.h>
 
+#include <baselib/crypto/X509Cert.h>
+
 UTF_AUTO_TEST_CASE( Client_SimpleHttpTests )
 {
     using namespace bl;
@@ -470,3 +472,182 @@ UTF_AUTO_TEST_CASE( Client_SimpleSecureHttpSslGetTests )
         );
 }
 
+namespace
+{
+    bl::om::ObjPtr< bl::tasks::SimpleHttpSslGetTaskImpl > executeSimpleHttpSslGetTask( SAA_in std::string&& host )
+    {
+        using namespace bl;
+        using namespace bl::tasks;
+
+        om::ObjPtr< SimpleHttpSslGetTaskImpl > result;
+
+        scheduleAndExecuteInParallel(
+            [ & ]( SAA_in const om::ObjPtr< ExecutionQueue >& eq ) -> void
+            {
+                eq -> setOptions( ExecutionQueue::OptionKeepAll );
+
+                result = SimpleHttpSslGetTaskImpl::createInstance(
+                    BL_PARAM_FWD( host ),
+                    cpp::copy( test::UtfArgsParser::port() ),
+                    utest::http::g_requestUri,
+                    std::string() /* content */
+                    );
+
+                const auto task = om::qi< Task >( result );
+
+                eq -> push_back( task );
+                const auto executedTask = eq -> pop( true );
+
+                UTF_REQUIRE( om::areEqual( task, executedTask ) );
+                UTF_REQUIRE_EQUAL( Task::Completed, task -> getState() );
+            });
+
+        return result;
+    }
+
+    void requireSslVerifyFailed( SAA_in const bl::om::ObjPtr< bl::tasks::SimpleHttpSslGetTaskImpl >& stask )
+    {
+        using namespace bl;
+
+        UTF_REQUIRE( stask -> isFailed() );
+        UTF_REQUIRE( nullptr != stask -> exception() );
+
+        try
+        {
+            cpp::safeRethrowException( stask -> exception() );
+        }
+        catch( eh::exception& e )
+        {
+            BL_LOG_MULTILINE(
+                Logging::debug(),
+                BL_MSG()
+                    << "Expected SSL verify failure:\n"
+                    << eh::diagnostic_information( e )
+                );
+
+            const auto* verifyFailed = eh::get_error_info< eh::errinfo_ssl_is_verify_failed >( e );
+
+            UTF_REQUIRE( verifyFailed );
+            UTF_REQUIRE( *verifyFailed );
+        }
+    }
+
+} // __unnamed
+
+UTF_AUTO_TEST_CASE( Client_SimpleHttpSslUntrustedCertificateTests )
+{
+    using namespace bl;
+    using namespace bl::tasks;
+
+    /*
+     * Exercise the production verify path (not the test-only no-verify callback)
+     */
+
+    const auto savedVerifyCallback = AsioSslStreamWrapper::g_rfc2818VerifyCallback;
+    AsioSslStreamWrapper::g_rfc2818VerifyCallback.clear();
+
+    BL_SCOPE_EXIT(
+        {
+            AsioSslStreamWrapper::g_rfc2818VerifyCallback = savedVerifyCallback;
+            crypto::CryptoBase::allowUntrustedCertificates( false );
+        }
+        );
+
+    UTF_REQUIRE( ! crypto::CryptoBase::allowUntrustedCertificates() );
+
+    /*
+     * A self-signed certificate which is not issued by any trusted root, but which
+     * otherwise matches the host name (CN=localhost)
+     */
+
+    const auto evpPkey = crypto::createPrivateKey();
+    const auto x509cert = crypto::createSelfSignedX509Cert(
+        evpPkey,
+        "US"            /* country */,
+        "Untrusted Org" /* organization */,
+        "localhost"     /* commonName */,
+        1               /* serial */,
+        365             /* daysValid */
+        );
+
+    utest::http::HttpServerHelpers::startHttpServerAndExecuteCallback< bl::httpserver::HttpSslServer >(
+        []() -> void
+        {
+            requireSslVerifyFailed( executeSimpleHttpSslGetTask( "localhost" ) );
+
+            /*
+             * Untrusted certificates are only accepted after an explicit opt-in
+             */
+
+            crypto::CryptoBase::allowUntrustedCertificates( true );
+
+            {
+                /*
+                 * The accepted untrusted endpoint is reported as a warning which
+                 * the test harness would otherwise treat as a test failure
+                 */
+
+                Logging::LevelPusher pushLevel( Logging::LL_ERROR, true /* global */ );
+
+                const auto stask = executeSimpleHttpSslGetTask( "localhost" );
+
+                if( stask -> isFailed() )
+                {
+                    cpp::safeRethrowException( stask -> exception() );
+                }
+
+                UTF_REQUIRE_EQUAL( 200U, stask -> getHttpStatus() );
+            }
+
+            UTF_REQUIRE( crypto::CryptoBase::hasUntrustedEndpoints() );
+
+            for( const auto& pair : crypto::CryptoBase::getUntrustedEndpointsInfo() )
+            {
+                crypto::CryptoBase::clearUntrustedEndpointInfo( pair.first );
+            }
+        },
+        nullptr /* backend */,
+        nullptr /* controlToken */,
+        crypto::getEvpPkeyAsPemString( evpPkey ),
+        crypto::geX509CertAsPemString( x509cert )
+        );
+}
+
+UTF_AUTO_TEST_CASE( Client_SimpleHttpSslHostNameMismatchTests )
+{
+    using namespace bl;
+    using namespace bl::tasks;
+
+    const auto savedVerifyCallback = AsioSslStreamWrapper::g_rfc2818VerifyCallback;
+    AsioSslStreamWrapper::g_rfc2818VerifyCallback.clear();
+
+    BL_SCOPE_EXIT(
+        {
+            AsioSslStreamWrapper::g_rfc2818VerifyCallback = savedVerifyCallback;
+        }
+        );
+
+    UTF_REQUIRE( ! crypto::CryptoBase::allowUntrustedCertificates() );
+
+    /*
+     * The default test server certificate is issued by the trusted dev root CA for
+     * 'localhost' and '*.*.mycompany.com', so it must be accepted for 'localhost'
+     * and rejected for '127.0.0.1' (no matching IP address subject alternative name)
+     */
+
+    utest::http::HttpServerHelpers::startHttpServerAndExecuteCallback< bl::httpserver::HttpSslServer >(
+        []() -> void
+        {
+            const auto stask = executeSimpleHttpSslGetTask( "localhost" );
+
+            if( stask -> isFailed() )
+            {
+                cpp::safeRethrowException( stask -> exception() );
+            }
+
+            UTF_REQUIRE_EQUAL( 200U, stask -> getHttpStatus() );
+
+            requireSslVerifyFailed( executeSimpleHttpSslGetTask( "127.0.0.1" ) );
+        }
+        );
+}
