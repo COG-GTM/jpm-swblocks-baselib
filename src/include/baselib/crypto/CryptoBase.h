@@ -258,16 +258,21 @@ namespace bl
 
                     initRandomEngine();
 
-                    /*
-                     * TODO: we need to load the root certificates here
-                     * calling m_sslContext -> set_default_verify_paths() does not
-                     * work because OpenSSL doesn't work natively with the MSFT CERT
-                     * store on Windows
-                     */
-
                     g_sslContext = new asio::ssl::context( asio::ssl::context::sslv23 );
 
                     initNativeSslContext( g_sslContext -> native_handle() );
+
+                    /*
+                     * Trust the OpenSSL default (system) root certificates in addition to
+                     * the ones registered via registerTrustedRoot() since peer certificate
+                     * verification is strict by default
+                     *
+                     * Note that on Windows this does not load the MSFT CERT store, so there
+                     * the trusted roots still have to be registered explicitly; a failure
+                     * here is not fatal for the same reason
+                     */
+
+                    ( void ) ::SSL_CTX_set_default_verify_paths( g_sslContext -> native_handle() );
 
                     /*
                      * This is the default / client context and thus we want to disable session caching
