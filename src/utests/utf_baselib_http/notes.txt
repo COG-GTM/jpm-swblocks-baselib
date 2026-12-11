@@ -10,3 +10,5 @@
 --log_level=message --run_test=Client_SimpleHttpPerfTests
 --log_level=message --run_test=Client_SimpleHttpTests
 --log_level=message --run_test=Client_SimpleHttpTimeoutTests
+--log_level=message --run_test=Client_SimpleHttpSslHostNameMismatchTests
+--log_level=message --run_test=Client_SimpleHttpSslUntrustedCertificateTests

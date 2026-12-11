@@ -62,6 +62,7 @@ namespace bl
                 static std::map< std::string, std::string >     g_untrustedEndpointsInfo;
                 static os::mutex                                g_untrustedEndpointsInfoLock;
                 static bool                                     g_isEnableTlsV10;
+                static bool                                     g_allowUntrustedCertificates;
 
                 static void initRandomEngine()
                 {
@@ -257,16 +258,53 @@ namespace bl
 
                     initRandomEngine();
 
-                    /*
-                     * TODO: we need to load the root certificates here
-                     * calling m_sslContext -> set_default_verify_paths() does not
-                     * work because OpenSSL doesn't work natively with the MSFT CERT
-                     * store on Windows
-                     */
-
                     g_sslContext = new asio::ssl::context( asio::ssl::context::sslv23 );
 
                     initNativeSslContext( g_sslContext -> native_handle() );
+
+                    /*
+                     * Trust the system root certificates in addition to the ones registered
+                     * via registerTrustedRoot() since peer certificate verification is strict
+                     * by default
+                     *
+                     * The OpenSSL default paths point to the OPENSSLDIR the library was built
+                     * with, which usually does not exist on the deployment host when OpenSSL
+                     * is built privately and linked statically, so on POSIX we also load the
+                     * first well known system CA bundle that is present, unless the operator
+                     * has configured the trust explicitly via SSL_CERT_FILE / SSL_CERT_DIR
+                     *
+                     * Note that on Windows this does not load the MSFT CERT store, so there
+                     * the trusted roots still have to be registered explicitly; failures here
+                     * are not fatal for the same reason
+                     */
+
+                    ( void ) ::SSL_CTX_set_default_verify_paths( g_sslContext -> native_handle() );
+
+#if ! defined( _WIN32 )
+                    if(
+                        ! std::getenv( ::X509_get_default_cert_file_env() ) &&
+                        ! std::getenv( ::X509_get_default_cert_dir_env() )
+                        )
+                    {
+                        const char* systemCaBundles[] =
+                        {
+                            "/etc/ssl/certs/ca-certificates.crt",   /* Debian / Ubuntu / Alpine */
+                            "/etc/pki/tls/certs/ca-bundle.crt",     /* RHEL / CentOS / Fedora */
+                            "/etc/ssl/ca-bundle.pem",               /* SUSE */
+                            "/etc/ssl/cert.pem",                    /* macOS / BSD */
+                        };
+
+                        for( const auto bundle : systemCaBundles )
+                        {
+                            if( 1 == ::SSL_CTX_load_verify_locations( g_sslContext -> native_handle(), bundle, nullptr ) )
+                            {
+                                break;
+                            }
+                        }
+                    }
+#endif // ! defined( _WIN32 )
+
+                    ::ERR_clear_error();
 
                     /*
                      * This is the default / client context and thus we want to disable session caching
@@ -426,6 +464,16 @@ namespace bl
                 {
                     g_isEnableTlsV10 = isEnableTlsV10;
                 }
+
+                static bool allowUntrustedCertificates() NOEXCEPT
+                {
+                    return g_allowUntrustedCertificates;
+                }
+
+                static void allowUntrustedCertificates( SAA_in const bool allowUntrustedCertificates ) NOEXCEPT
+                {
+                    g_allowUntrustedCertificates = allowUntrustedCertificates;
+                }
             };
 
             BL_DEFINE_STATIC_MEMBER( CryptoInitT, asio::ssl::context*, g_sslContext ) = nullptr;
@@ -433,6 +481,7 @@ namespace bl
             BL_DEFINE_STATIC_MEMBER( CryptoInitT, int, g_lockCount ) = 0;
             BL_DEFINE_STATIC_MEMBER( CryptoInitT, int, g_sessionIdContext ) = 42;
             BL_DEFINE_STATIC_MEMBER( CryptoInitT, bool, g_isEnableTlsV10 ) = false;
+            BL_DEFINE_STATIC_MEMBER( CryptoInitT, bool, g_allowUntrustedCertificates ) = false;
 
             template
             <
@@ -557,14 +606,21 @@ namespace bl
             static bool allowUntrustedCertificates() NOEXCEPT
             {
                 /*
-                 * We need to allow SSL connections to servers which provide certificates
-                 * that cannot be trusted because we don't want to make the app non-operational
-                 * as a hard policy - e.g. if some certificate expires that might be
-                 * considered soft error, prompt the user to continue, etc (like in the
-                 * browsers)
+                 * By default SSL connections to servers which provide certificates that
+                 * cannot be trusted (unknown CA, expired, host name mismatch, etc) are
+                 * rejected
+                 *
+                 * Applications which must tolerate such certificates (e.g. to warn and
+                 * prompt the user like the browsers do) have to opt in explicitly via
+                 * allowUntrustedCertificates( true )
                  */
 
-                return true;
+                return detail::CryptoInit::allowUntrustedCertificates();
+            }
+
+            static void allowUntrustedCertificates( SAA_in const bool allowUntrustedCertificates ) NOEXCEPT
+            {
+                detail::CryptoInit::allowUntrustedCertificates( allowUntrustedCertificates );
             }
 
             static bool hasUntrustedEndpoints() NOEXCEPT
