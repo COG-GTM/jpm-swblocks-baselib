@@ -269,8 +269,9 @@ namespace bl
                      *
                      * The OpenSSL default paths point to the OPENSSLDIR the library was built
                      * with, which usually does not exist on the deployment host when OpenSSL
-                     * is built privately and linked statically, so we also load the first
-                     * well known system CA bundle that is present
+                     * is built privately and linked statically, so on POSIX we also load the
+                     * first well known system CA bundle that is present, unless the operator
+                     * has configured the trust explicitly via SSL_CERT_FILE / SSL_CERT_DIR
                      *
                      * Note that on Windows this does not load the MSFT CERT store, so there
                      * the trusted roots still have to be registered explicitly; failures here
@@ -279,21 +280,29 @@ namespace bl
 
                     ( void ) ::SSL_CTX_set_default_verify_paths( g_sslContext -> native_handle() );
 
-                    const char* systemCaBundles[] =
+#if ! defined( _WIN32 )
+                    if(
+                        ! std::getenv( ::X509_get_default_cert_file_env() ) &&
+                        ! std::getenv( ::X509_get_default_cert_dir_env() )
+                        )
                     {
-                        "/etc/ssl/certs/ca-certificates.crt",   /* Debian / Ubuntu / Alpine */
-                        "/etc/pki/tls/certs/ca-bundle.crt",     /* RHEL / CentOS / Fedora */
-                        "/etc/ssl/ca-bundle.pem",               /* SUSE */
-                        "/etc/ssl/cert.pem",                    /* macOS / BSD */
-                    };
-
-                    for( const auto bundle : systemCaBundles )
-                    {
-                        if( 1 == ::SSL_CTX_load_verify_locations( g_sslContext -> native_handle(), bundle, nullptr ) )
+                        const char* systemCaBundles[] =
                         {
-                            break;
+                            "/etc/ssl/certs/ca-certificates.crt",   /* Debian / Ubuntu / Alpine */
+                            "/etc/pki/tls/certs/ca-bundle.crt",     /* RHEL / CentOS / Fedora */
+                            "/etc/ssl/ca-bundle.pem",               /* SUSE */
+                            "/etc/ssl/cert.pem",                    /* macOS / BSD */
+                        };
+
+                        for( const auto bundle : systemCaBundles )
+                        {
+                            if( 1 == ::SSL_CTX_load_verify_locations( g_sslContext -> native_handle(), bundle, nullptr ) )
+                            {
+                                break;
+                            }
                         }
                     }
+#endif // ! defined( _WIN32 )
 
                     ::ERR_clear_error();
 
